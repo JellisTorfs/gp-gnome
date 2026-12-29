@@ -77,7 +77,10 @@ export const StatusMonitor = GObject.registerClass(
             }
 
             this._timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._pollInterval, () => {
-                this._poll();
+                // Do not queue polls behind a long-running command (e.g. connect)
+                if (!this._gpClient.isBusy()) {
+                    this._poll();
+                }
                 return GLib.SOURCE_CONTINUE;
             });
         }

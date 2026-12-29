@@ -25,7 +25,7 @@ import GLib from 'gi://GLib';
 import {parseManualGatewayOutput} from './gatewayParser.js';
 
 const COMMAND_TIMEOUT_DEFAULT = 10;
-const COMMAND_TIMEOUT_MFA = 30;
+const COMMAND_TIMEOUT_MFA = 120;
 const COMMAND_TIMEOUT_LOG_COLLECTION = 60;
 const COMMAND_TIMEOUT_SHOW = 5;
 const RETRY_DELAY_MS = 1000;
@@ -68,6 +68,10 @@ export class GlobalProtectClient {
         // kill a long-lived `connect` (which blocks on browser SAML/MFA auth)
         // instead of waiting for the command timeout to expire.
         this._activeProc = null;
+        // The CLI is single-instance: a second invocation is rejected while one
+        // is running. Commands are therefore chained on this promise.
+        this._queue = Promise.resolve();
+        this._pendingCommands = 0;
         // Last error logged per context, so a repeating poll failure (e.g. the
         // CLI being absent) is logged once rather than every few seconds.
         this._lastLoggedError = new Map();
@@ -110,6 +114,39 @@ export class GlobalProtectClient {
      * @private
      */
     async _executeCommand(args, timeoutSeconds = COMMAND_TIMEOUT_DEFAULT) {
+        // Captured now so that a cancel also drops commands still queued.
+        const cancellable = this._cancellable;
+        const run = this._queue.then(() => {
+            if (!cancellable || cancellable.is_cancelled()) {
+                throw new Error('Operation cancelled');
+            }
+            return this._spawnCommand(args, timeoutSeconds);
+        });
+
+        this._pendingCommands++;
+        const release = () => {
+            this._pendingCommands--;
+        };
+        this._queue = run.then(release, release);
+        return run;
+    }
+
+    /**
+     * Whether a CLI command is running or queued
+     * @returns {boolean}
+     */
+    isBusy() {
+        return this._pendingCommands > 0;
+    }
+
+    /**
+     * Spawn the CLI. Only call through _executeCommand, which serializes.
+     * @param {string[]} args - Command arguments
+     * @param {number} timeoutSeconds - Timeout in seconds
+     * @returns {Promise<{stdout: string, stderr: string, success: boolean}>}
+     * @private
+     */
+    async _spawnCommand(args, timeoutSeconds) {
         if (!this.isCommandAvailable()) {
             throw new Error('GlobalProtect CLI is not installed or not in PATH');
         }
@@ -279,7 +316,7 @@ export class GlobalProtectClient {
         }
 
         if (!result.success) {
-            throw new Error(result.stderr || 'Connection failed');
+            throw new Error(result.stderr.trim() || result.stdout.trim() || 'Connection failed');
         }
 
         const connectionSuccess = this._detectConnectionSuccess(result.stdout);
