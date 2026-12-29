@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Spurious "Connection failed" when connecting**: The GlobalProtect CLI rejects a command while another one is running, so status polls and the gateway queries triggered by opening the menu could make `connect` fail. `gpClient.js` now runs CLI commands one at a time, and `statusMonitor.js` skips timed polls while a command is running or queued.
+- **Cancel could leave `connect` running**: A status poll during a connection attempt overwrote the tracked subprocess, so Cancel no longer killed `connect`. Commands no longer overlap, so the tracked process is always the running one.
+- **Slow browser logins were cut off**: Raised the connect timeout from 30 to 120 seconds.
+- **Generic error message**: A failed connect now shows the CLI's own message, which it prints to stdout.
+
 ## [1.5.3] - 2026-11-01
 
 ### Changed
